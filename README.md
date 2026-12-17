@@ -12,7 +12,7 @@ Packer builds of baseline-hardened, cloud-init ready Proxmox VM templates.
 ```mermaid
 flowchart LR
     ISO["ISO on Proxmox storage<br/>(local:iso)"] --> INSTALL["Unattended install<br/>(kickstart / install.sh over Packer HTTP)"]
-    INSTALL --> PROV["SSH provisioners<br/>cleanup, then hardening + poweroff"]
+    INSTALL --> PROV["SSH provisioners<br/>cleanup, then hardening"]
     PROV --> OFF["poweroff"]
     OFF --> TPL["Proxmox template"]
     TPL --> CLONE["Clone + cloud-init"]
@@ -25,7 +25,7 @@ flowchart LR
 | `almalinux-10/` | AlmaLinux 10.1 (minimal) | 9001 | OVMF / q35 (UEFI, no pre-enrolled keys) | 30G raw virtio on `local-zfs` | Kickstart served at `/ks.cfg` via Packer `http_content`, booted with `inst.ks=...` | cloud-init, cloud-utils-growpart, qemu-guest-agent, audit, chrony, EPEL + htop, plus vim, git, jq, tcpdump, lsof, nfs-utils |
 | `archlinux-2026-03-01/` | Arch Linux (vars build 2026.06.01) | 9002 | OVMF / q35 (UEFI, no pre-enrolled keys) | 30G raw virtio on `local-zfs` | `install.sh` served at `/install.sh`, fetched and run from the live ISO via `boot_command` | cloud-init, cloud-guest-utils, qemu-guest-agent, firewalld, reflector, plus vim, git, jq, htop, tcpdump, lsof, nfs-utils |
 
-Both templates use 2 cores (`cpu_type = host`), 2048 MB RAM, virtio networking on `vmbr0` with firewall disabled, and cloud-init (`cloud_init = true`). The guest timezone is `America/Chicago` (Alma kickstart `timezone --utc`, Arch `TIMEZONE` default in `install.sh`).
+Both templates use 2 cores (`cpu_type = host`), 2048 MB RAM, virtio networking on `vmbr0` with firewall disabled, and cloud-init (`cloud_init = true`). The guest timezone is `America/Chicago` (Alma kickstart timezone, hardware clock in UTC; Arch `TIMEZONE` default in `install.sh`).
 
 ## Hardening and image hygiene
 
@@ -38,7 +38,7 @@ Both templates use 2 cores (`cpu_type = host`), 2048 MB RAM, virtio networking o
 | Log cleanup (`btmp`, `wtmp`, `lastlog`) | Arch build | Smaller image, no build-time logs leaking data |
 | `/var/log/pacman.log` removed | Arch `install.sh` (install time) | No package-manager log in the image |
 | `/tmp` and `/var/tmp` emptied; `/root/.bash_history` removed | Both builds | No leftover build artifacts or command history |
-| SSH hardening drop-in (`PermitRootLogin no`, `PasswordAuthentication no`, `PubkeyAuthentication yes`, `X11Forwarding no`, Arch adds `KbdInteractiveAuthentication no`) validated with `sshd -t` | Both builds (`99-hardening.conf` on Alma, `zz-hardening.conf` on Arch) | Key-only SSH, no root login; Arch removes its temporary `10-packer.conf` first |
+| SSH hardening drop-in (`PermitRootLogin no`, `PasswordAuthentication no`, `PubkeyAuthentication yes`, `X11Forwarding no`, Arch adds `KbdInteractiveAuthentication no`) validated with `sshd -t` | Both builds (`99-hardening.conf` on Alma, `zz-hardening.conf` on Arch) | Key-only SSH, no root login (see Known limitations); Arch removes its temporary `10-packer.conf` first |
 | SELinux set to `enforcing` in `/etc/selinux/config` and `setenforce 1` (permissive only during Alma build) | Alma kickstart + build | Enforcing at runtime on every clone |
 | Packer account locked: `.ssh` removed, Packer sudo drop-in removed (`99-packer` on Alma, `zz-packer` on Arch), password locked, shell set to nologin (`/sbin/nologin` on Alma, `/usr/bin/nologin` on Arch) | Both builds | Build credentials cannot be used after templating; on Arch the user stays in `wheel` and `/etc/sudoers.d/wheel` remains, but login is disabled |
 | `/etc/ssh/ssh_host_*` removed (Arch also enables `sshdgenkeys.service`) | Both builds | Clones generate unique host keys on first boot |
