@@ -35,8 +35,13 @@ if (-not (Test-Path $unattend)) { throw "Cloudbase-Init unattend not found: $una
 # Apps installed only for the build user block generalize; drop those not provisioned for all users. Log and continue.
 try {
   $provisioned = @(Get-AppxProvisionedPackage -Online | ForEach-Object { $_.PackageFamilyName })
-  Get-AppxPackage -User $username | Where-Object { $_.PackageFamilyName -and $provisioned -notcontains $_.PackageFamilyName } | ForEach-Object {
-    Remove-AppxPackage -Package $_.PackageFullName -User $username -ErrorAction Stop
+  Get-AppxPackage -User $username | Where-Object { $_.PackageFamilyName -and $provisioned -notcontains $_.PackageFamilyName -and -not $_.IsFramework -and -not $_.NonRemovable } | ForEach-Object {
+    $package = $_
+    try {
+      Remove-AppxPackage -Package $package.PackageFullName -User $username -ErrorAction Stop
+    } catch {
+      Write-Warning "Appx cleanup: failed to remove $($package.PackageFullName): $_"
+    }
   }
 } catch {
   Write-Warning "Appx cleanup for $username failed: $_"
