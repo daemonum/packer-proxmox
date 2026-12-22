@@ -33,27 +33,50 @@ $unattend = Join-Path $env:ProgramFiles 'Cloudbase Solutions\Cloudbase-Init\conf
 if (-not (Test-Path $unattend)) { throw "Cloudbase-Init unattend not found: $unattend" }
 
 # Apps installed only for the build user block generalize; drop those not provisioned for all users. Log and continue.
-try {
-  $provisioned = @(Get-AppxProvisionedPackage -Online | ForEach-Object { $_.PackageFamilyName })
-  Get-AppxPackage -User $username | Where-Object { $_.PackageFamilyName -and $provisioned -notcontains $_.PackageFamilyName -and -not $_.IsFramework -and -not $_.NonRemovable } | ForEach-Object {
-    $package = $_
-    try {
-      Remove-AppxPackage -Package $package.PackageFullName -User $username -ErrorAction Stop
-    } catch {
-      Write-Warning "Appx cleanup: failed to remove $($package.PackageFullName): $_"
-    }
+$provisioned = @(Get-AppxProvisionedPackage -Online | ForEach-Object { $_.DisplayName })
+$removed = 0
+$failed = 0
+Get-AppxPackage -AllUsers | Where-Object {
+  $_.Name -notin $provisioned -and -not $_.IsFramework -and -not $_.NonRemovable -and $_.SignatureKind -ne 'System'
+} | ForEach-Object {
+  $package = $_
+  try {
+    Remove-AppxPackage -Package $package.PackageFullName -AllUsers -ErrorAction Stop
+    $removed++
+  } catch {
+    $failed++
+    Write-Warning "Appx cleanup: failed to remove $($package.PackageFullName): $_"
   }
-} catch {
-  Write-Warning "Appx cleanup for $username failed: $_"
 }
+Write-Output "Appx cleanup: removed $removed packages, $failed failed"
 
 # Generalize and exit; Packer's proxmox builder shuts the VM down once this returns.
 # VERIFY: Packer's proxmox builder shuts the VM down cleanly after sysprep /quit.
 $sysprep = Join-Path $env:SystemRoot 'System32\Sysprep\sysprep.exe'
-$process = Start-Process -FilePath $sysprep -ArgumentList '/generalize', '/oobe', '/quit', "/unattend:`"$unattend`"" -Wait -PassThru
-if ($process.ExitCode -ne 0) { throw "Sysprep exited with code $($process.ExitCode)" }
+$process = Start-Process -FilePath $sysprep -ArgumentList '/generalize', '/oobe', '/quit', '/quiet', "/unattend:`"$unattend`"" -PassThru
+Wait-Process -Id $process.Id -Timeout 1800 -ErrorAction SilentlyContinue
+$timedOut = -not $process.HasExited
+if ($timedOut) {
+  Stop-Process -Id $process.Id -Force -ErrorAction SilentlyContinue
+}
 
 $state = (Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Setup\State').ImageState
-if ($state -ne 'IMAGE_STATE_GENERALIZE_RESEAL_TO_OOBE') {
-  throw "Unexpected ImageState after sysprep: $state"
+if ($timedOut -or $state -ne 'IMAGE_STATE_GENERALIZE_RESEAL_TO_OOBE') {
+  $panther = Join-Path $env:SystemRoot 'System32\Sysprep\Panther'
+  $setuperr = Join-Path $panther 'setuperr.log'
+  if (Test-Path $setuperr) {
+    Write-Output '== Last 60 lines of setuperr.log =='
+    Get-Content $setuperr -Tail 60 | Write-Output
+  } else {
+    Write-Output "setuperr.log not found: $setuperr"
+  }
+  $setupact = Join-Path $panther 'setupact.log'
+  if (Test-Path $setupact) {
+    Write-Output '== Error lines from setupact.log =='
+    Get-Content $setupact | Where-Object { $_ -match 'Error' } | Write-Output
+  } else {
+    Write-Output "setupact.log not found: $setupact"
+  }
+  $reason = if ($timedOut) { 'timed out after 30 minutes' } else { "exit code $($process.ExitCode), ImageState $state" }
+  throw "Sysprep failed: $reason"
 }
