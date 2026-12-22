@@ -53,7 +53,11 @@ Write-Output "Appx cleanup: removed $removed packages, $failed failed"
 # Generalize and exit; Packer's proxmox builder shuts the VM down once this returns.
 # VERIFY: Packer's proxmox builder shuts the VM down cleanly after sysprep /quit.
 $sysprep = Join-Path $env:SystemRoot 'System32\Sysprep\sysprep.exe'
-$process = Start-Process -FilePath $sysprep -ArgumentList '/generalize', '/oobe', '/quit', '/quiet', "/unattend:`"$unattend`"" -PassThru
+$stagedUnattend = Join-Path $env:SystemRoot 'Temp\cbi-unattend.xml'
+Copy-Item -Path $unattend -Destination $stagedUnattend -Force
+$sysprepArgs = '/generalize /oobe /quit /quiet /unattend:C:\Windows\Temp\cbi-unattend.xml'
+Write-Output "Sysprep command: `"$sysprep`" $sysprepArgs"
+$process = Start-Process -FilePath $sysprep -ArgumentList $sysprepArgs -PassThru
 Wait-Process -Id $process.Id -Timeout 1800 -ErrorAction SilentlyContinue
 $timedOut = -not $process.HasExited
 if ($timedOut) {
