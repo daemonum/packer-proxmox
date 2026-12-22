@@ -24,6 +24,7 @@ scsi_controller     = "virtio-scsi-single"
 network_model       = "virtio"
 network_bridge      = "vmbr0"
 network_firewall    = "false"
+# VERIFY: boot_command timing against this ISO (boot_wait 3s plus repeated spacebars).
 boot_command = [
   "<spacebar><wait1>",
   "<spacebar><wait1>",

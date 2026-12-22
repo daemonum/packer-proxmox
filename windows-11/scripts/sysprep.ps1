@@ -3,14 +3,11 @@ $ErrorActionPreference = 'Stop'
 $username = $env:PACKER_USER
 if (-not $username) { $username = 'packer' }
 
-# Disable the build account before generalize; SetupComplete.cmd deletes it on each clone's first boot.
-& net.exe user $username /active:no
-if ($LASTEXITCODE -ne 0) { throw "Failed to disable build account $username" }
-
 # Cached answer files contain the plain-text build password.
 Remove-Item (Join-Path $env:SystemRoot 'Panther\unattend*.xml') -Force -ErrorAction SilentlyContinue
 
 # Runs as SYSTEM on each clone's first boot; reverts build-only access and deletes itself.
+# VERIFY: SetupComplete.cmd runs as SYSTEM before Cloudbase-Init's first-boot user setup and before the sign-in screen.
 $setupComplete = @'
 @echo off
 powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "Set-Item WSMan:\localhost\Service\AllowUnencrypted -Value $false -ErrorAction SilentlyContinue; Set-Item WSMan:\localhost\Service\Auth\Basic -Value $false -ErrorAction SilentlyContinue; Stop-Service winrm -Force -ErrorAction SilentlyContinue; Set-Service winrm -StartupType Disabled -ErrorAction SilentlyContinue"
@@ -35,7 +32,18 @@ Set-Content -Path (Join-Path $scriptsDir 'SetupComplete.cmd') -Value $setupCompl
 $unattend = Join-Path $env:ProgramFiles 'Cloudbase Solutions\Cloudbase-Init\conf\unattend.xml'
 if (-not (Test-Path $unattend)) { throw "Cloudbase-Init unattend not found: $unattend" }
 
+# Apps installed only for the build user block generalize; drop those not provisioned for all users. Log and continue.
+try {
+  $provisioned = @(Get-AppxProvisionedPackage -Online | ForEach-Object { $_.PackageFamilyName })
+  Get-AppxPackage -User $username | Where-Object { $_.PackageFamilyName -and $provisioned -notcontains $_.PackageFamilyName } | ForEach-Object {
+    Remove-AppxPackage -Package $_.PackageFullName -User $username -ErrorAction Stop
+  }
+} catch {
+  Write-Warning "Appx cleanup for $username failed: $_"
+}
+
 # Generalize and exit; Packer's proxmox builder shuts the VM down once this returns.
+# VERIFY: Packer's proxmox builder shuts the VM down cleanly after sysprep /quit.
 $sysprep = Join-Path $env:SystemRoot 'System32\Sysprep\sysprep.exe'
 $process = Start-Process -FilePath $sysprep -ArgumentList '/generalize', '/oobe', '/quit', "/unattend:`"$unattend`"" -Wait -PassThru
 if ($process.ExitCode -ne 0) { throw "Sysprep exited with code $($process.ExitCode)" }

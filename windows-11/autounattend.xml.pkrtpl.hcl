@@ -93,6 +93,7 @@
       <ImageInstall>
         <OSImage>
           <InstallFrom>
+            <!-- VERIFY: the ISO's /IMAGE/NAME is "Windows 11 Pro". -->
             <MetaData wcm:action="add">
               <Key>/IMAGE/NAME</Key>
               <Value>Windows 11 Pro</Value>
@@ -139,10 +140,21 @@
           <Order>2</Order>
           <Path>cmd /c reg add HKLM\SYSTEM\CurrentControlSet\Control\BitLocker /v PreventDeviceEncryption /t REG_DWORD /d 1 /f</Path>
         </RunSynchronousCommand>
+        <!-- Disables automatic Store app updates; updated provisioned apps block sysprep generalize. -->
+        <RunSynchronousCommand wcm:action="add">
+          <Order>3</Order>
+          <Path>cmd /c reg add HKLM\SOFTWARE\Policies\Microsoft\WindowsStore /v AutoDownload /t REG_DWORD /d 2 /f</Path>
+        </RunSynchronousCommand>
       </RunSynchronous>
     </component>
   </settings>
   <settings pass="oobeSystem">
+    <component name="Microsoft-Windows-International-Core" processorArchitecture="amd64" publicKeyToken="31bf3856ad364e35" language="neutral" versionScope="nonSxS" xmlns:wcm="http://schemas.microsoft.com/WMIConfig/2002/State" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+      <InputLocale>en-US</InputLocale>
+      <SystemLocale>en-US</SystemLocale>
+      <UILanguage>en-US</UILanguage>
+      <UserLocale>en-US</UserLocale>
+    </component>
     <component name="Microsoft-Windows-Shell-Setup" processorArchitecture="amd64" publicKeyToken="31bf3856ad364e35" language="neutral" versionScope="nonSxS" xmlns:wcm="http://schemas.microsoft.com/WMIConfig/2002/State" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
       <AutoLogon>
         <Enabled>true</Enabled>
@@ -153,6 +165,28 @@
         </Password>
         <LogonCount>1</LogonCount>
       </AutoLogon>
+      <FirstLogonCommands>
+        <!-- VERIFY: guest-agent IP discovery; Packer needs the QEMU guest agent to find the VM IP before WinRM connects. -->
+        <!-- VirtIO guest tools and QEMU guest agent installed from the VirtIO CD. -->
+        <SynchronousCommand wcm:action="add">
+          <Order>1</Order>
+          <CommandLine>powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "foreach ($d in 'D','E','F') { $msi = $d + ':\virtio-win-gt-x64.msi'; if (Test-Path $msi) { Start-Process msiexec.exe -Wait -ArgumentList '/i', $msi, '/qn', '/norestart'; Start-Process msiexec.exe -Wait -ArgumentList '/i', ($d + ':\guest-agent\qemu-ga-x86_64.msi'), '/qn', '/norestart'; break } }"</CommandLine>
+        </SynchronousCommand>
+        <!-- WinRM for the Packer build; SetupComplete.cmd reverts it on each clone's first boot. -->
+        <SynchronousCommand wcm:action="add">
+          <Order>2</Order>
+          <CommandLine>powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "Get-NetConnectionProfile | Set-NetConnectionProfile -NetworkCategory Private; Enable-PSRemoting -SkipNetworkProfileCheck -Force; Set-Item WSMan:\localhost\Service\AllowUnencrypted -Value $true; Set-Item WSMan:\localhost\Service\Auth\Basic -Value $true; New-NetFirewallRule -Name 'Packer WinRM' -DisplayName 'Packer WinRM' -Protocol TCP -LocalPort 5985 -Direction Inbound -Action Allow -Profile Any"</CommandLine>
+        </SynchronousCommand>
+      </FirstLogonCommands>
+      <OOBE>
+        <HideEULAPage>true</HideEULAPage>
+        <HideLocalAccountScreen>true</HideLocalAccountScreen>
+        <HideOEMRegistrationScreen>true</HideOEMRegistrationScreen>
+        <HideOnlineAccountScreens>true</HideOnlineAccountScreens>
+        <HideWirelessSetupInOOBE>true</HideWirelessSetupInOOBE>
+        <NetworkLocation>Home</NetworkLocation>
+        <ProtectYourPC>3</ProtectYourPC>
+      </OOBE>
       <UserAccounts>
         <LocalAccounts>
           <LocalAccount wcm:action="add">
@@ -166,27 +200,6 @@
           </LocalAccount>
         </LocalAccounts>
       </UserAccounts>
-      <OOBE>
-        <HideEULAPage>true</HideEULAPage>
-        <HideLocalAccountScreen>true</HideLocalAccountScreen>
-        <HideOEMRegistrationScreen>true</HideOEMRegistrationScreen>
-        <HideOnlineAccountScreens>true</HideOnlineAccountScreens>
-        <HideWirelessSetupInOOBE>true</HideWirelessSetupInOOBE>
-        <NetworkLocation>Home</NetworkLocation>
-        <ProtectYourPC>3</ProtectYourPC>
-      </OOBE>
-      <FirstLogonCommands>
-        <!-- VirtIO guest tools and QEMU guest agent; Packer needs the agent to find the VM IP. -->
-        <SynchronousCommand wcm:action="add">
-          <Order>1</Order>
-          <CommandLine>powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "foreach ($d in 'D','E','F') { $msi = $d + ':\virtio-win-gt-x64.msi'; if (Test-Path $msi) { Start-Process msiexec.exe -Wait -ArgumentList '/i', $msi, '/qn', '/norestart'; Start-Process msiexec.exe -Wait -ArgumentList '/i', ($d + ':\guest-agent\qemu-ga-x86_64.msi'), '/qn', '/norestart'; break } }"</CommandLine>
-        </SynchronousCommand>
-        <!-- WinRM for the Packer build; SetupComplete.cmd reverts it on each clone's first boot. -->
-        <SynchronousCommand wcm:action="add">
-          <Order>2</Order>
-          <CommandLine>powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "Set-NetConnectionProfile -NetworkCategory Private; Enable-PSRemoting -SkipNetworkProfileCheck -Force; Set-Item WSMan:\localhost\Service\AllowUnencrypted -Value $true; Set-Item WSMan:\localhost\Service\Auth\Basic -Value $true; New-NetFirewallRule -Name 'Packer WinRM' -DisplayName 'Packer WinRM' -Protocol TCP -LocalPort 5985 -Direction Inbound -Action Allow -Profile Any"</CommandLine>
-        </SynchronousCommand>
-      </FirstLogonCommands>
     </component>
   </settings>
 </unattend>

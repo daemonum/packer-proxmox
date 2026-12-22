@@ -16,6 +16,7 @@ build {
     script = "scripts/install-cloudbase-init.ps1"
   }
 
+  # VERIFY: Packer's proxmox builder shuts the VM down cleanly after sysprep /quit.
   # sysprep runs synchronously to /quit and Packer's proxmox builder shuts the VM down.
   provisioner "powershell" {
     script           = "scripts/sysprep.ps1"

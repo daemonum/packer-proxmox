@@ -18,15 +18,19 @@ Remove-Item $msi -Force -ErrorAction SilentlyContinue
 
 # VERIFY: metadata_services class names for ConfigDrive / NoCloud (Cloudbase-Init config keys).
 $metadataServices = 'cloudbaseinit.metadata.services.configdrive.ConfigDriveService,cloudbaseinit.metadata.services.nocloudservice.NoCloudConfigDriveService'
+# VERIFY: exact Cloudbase-Init plugin class names. WinRM listener and WinRM certificate plugins are omitted because SetupComplete.cmd disables WinRM on clones.
+$plugins = 'cloudbaseinit.plugins.common.sethostname.SetHostNamePlugin,cloudbaseinit.plugins.windows.createuser.CreateUserPlugin,cloudbaseinit.plugins.common.setuserpassword.SetUserPasswordPlugin,cloudbaseinit.plugins.windows.networkconfig.NetworkConfigPlugin,cloudbaseinit.plugins.windows.extendvolumes.ExtendVolumesPlugin,cloudbaseinit.plugins.common.userdata.UserDataPlugin,cloudbaseinit.plugins.common.sshpublickeys.SetUserSSHKeyPlugin'
 $confDir = Join-Path $env:ProgramFiles 'Cloudbase Solutions\Cloudbase-Init\conf'
 foreach ($name in @('cloudbase-init.conf', 'cloudbase-init-unattend.conf')) {
   $path = Join-Path $confDir $name
   if (-not (Test-Path $path)) { throw "Cloudbase-Init config not found: $path" }
   $content = Get-Content -Path $path -Raw
-  if ($content -match '(?m)^metadata_services\s*=') {
-    $content = $content -replace '(?m)^metadata_services\s*=.*$', "metadata_services=$metadataServices"
-  } else {
-    $content = $content.TrimEnd() + "`nmetadata_services=$metadataServices`n"
+  foreach ($pair in @(@('metadata_services', $metadataServices), @('plugins', $plugins))) {
+    if ($content -match "(?m)^$($pair[0])\s*=") {
+      $content = $content -replace "(?m)^$($pair[0])\s*=.*$", "$($pair[0])=$($pair[1])"
+    } else {
+      $content = $content.TrimEnd() + "`n$($pair[0])=$($pair[1])`n"
+    }
   }
   Set-Content -Path $path -Value $content -Encoding ASCII
 }
