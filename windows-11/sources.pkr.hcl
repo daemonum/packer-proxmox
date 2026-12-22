@@ -44,6 +44,7 @@ source "proxmox-iso" "windows-11" {
       "autounattend.xml" = local.autounattend_content
     }
     cd_label = "OEM"
+    unmount  = true
   }
 
   bios    = var.bios

@@ -1,10 +1,15 @@
 $ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
 
-# VERIFY: Cloudbase-Init 1.1.9 release asset URL (cloudbase/cloudbase-init GitHub release).
+# URL confirmed with curl -I against the cloudbase/cloudbase-init GitHub release; SHA256 of the 1.1.9 MSI.
 $url = 'https://github.com/cloudbase/cloudbase-init/releases/download/1.1.9/CloudbaseInitSetup_1_1_9_x64.msi'
+$sha256 = 'FFBF80515A7311ED00800276A6AF7AAB23B41D7ACF13E79CE3D2D56844F638F7'
 $msi = Join-Path $env:TEMP 'CloudbaseInitSetup_1_1_9_x64.msi'
 
 Invoke-WebRequest -Uri $url -OutFile $msi -UseBasicParsing
+if ((Get-FileHash -Path $msi -Algorithm SHA256).Hash -ne $sha256) {
+  throw "Cloudbase-Init MSI SHA256 mismatch"
+}
 $process = Start-Process msiexec.exe -Wait -PassThru -ArgumentList "/i `"$msi`" /qn /norestart /l*v `"$env:TEMP\cloudbase-init-install.log`""
 if ($process.ExitCode -notin 0, 3010) {
   throw "Cloudbase-Init install failed with exit code $($process.ExitCode)"

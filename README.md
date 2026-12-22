@@ -24,7 +24,7 @@ flowchart LR
 | --- | --- | --- | --- | --- | --- | --- |
 | `almalinux-10/` | AlmaLinux 10.1 (minimal) | 9001 | OVMF / q35 (UEFI, no pre-enrolled keys) | 30G raw virtio on `local-zfs` | Kickstart served at `/ks.cfg` via Packer `http_content`, booted with `inst.ks=...` | cloud-init, cloud-utils-growpart, qemu-guest-agent, audit, chrony, EPEL + htop, plus vim, git, jq, tcpdump, lsof, nfs-utils |
 | `archlinux-2026-03-01/` | Arch Linux (vars build 2026.06.01) | 9002 | OVMF / q35 (UEFI, no pre-enrolled keys) | 30G raw virtio on `local-zfs` | `install.sh` served at `/install.sh`, fetched and run from the live ISO via `boot_command` | cloud-init, cloud-guest-utils, qemu-guest-agent, firewalld, reflector, plus vim, git, jq, htop, tcpdump, lsof, nfs-utils |
-| `windows-11/` | Windows 11 Pro (Client x64) | 9003 | OVMF / q35 (UEFI, pre-enrolled keys, TPM 2.0) | 64G raw scsi on `local-zfs` (virtio-scsi-single) | `autounattend.xml` rendered by Packer into an extra CD (`cd_content` in `additional_iso_files`), with the VirtIO ISO attached as another extra ISO | VirtIO guest tools (incl. QEMU guest agent), Cloudbase-Init, latest Windows updates via the rgl `windows-update` provisioner |
+| `windows-11/` | Windows 11 Pro (Client x64) | 9003 | OVMF / q35 (UEFI, pre-enrolled keys, TPM 2.0) | 64G raw scsi on `local-zfs` (virtio-scsi-single) | `autounattend.xml` rendered by Packer into an extra CD (`cd_content` in `additional_iso_files`), with the VirtIO ISO attached as another extra ISO | VirtIO guest tools and QEMU guest agent installed during `autounattend.xml` `FirstLogonCommands`, Cloudbase-Init, latest Windows updates via the rgl `windows-update` provisioner (4h timeout) |
 
 The AlmaLinux and Arch Linux templates use 2 cores (`cpu_type = host`), 2048 MB RAM, virtio networking on `vmbr0` with firewall disabled, and cloud-init (`cloud_init = true`). The guest timezone is `America/Chicago` (Alma kickstart timezone, hardware clock in UTC; Arch `TIMEZONE` default in `install.sh`).
 
@@ -33,11 +33,12 @@ The Windows 11 template uses 4 cores (`cpu_type = host`), 8192 MB RAM, a 64G scs
 ## Windows notes
 
 - **Activation**: each clone must be activated with your own Windows 11 Pro key. The build only installs the Microsoft KMS client setup key (`W269N-WFGWX-YVC9B-4J6C9-T83GX`, from the [Microsoft KMS client activation keys](https://learn.microsoft.com/en-us/windows-server/get-started/kms-client-activation-keys) page) so Setup installs Windows 11 Pro; it does not activate Windows.
-- **Build time**: the rgl `windows-update` provisioner installs updates and restarts the VM as needed, so a build takes 1-2 hours.
-- **Cloudbase-Init**: installed from its official GitHub release MSI (1.1.9) and configured with `metadata_services` for ConfigDrive/NoCloud. On the first boot of a clone it sets hostname, user, password and network from the Proxmox Cloud-Init tab.
-- **Temporary build access**: `autounattend.xml` creates a temporary local admin `packer` (password from the sensitive `winrm_password` variable, default `packer`) and enables WinRM over HTTP. `scripts/sysprep.ps1` removes that account and the WinRM HTTP listener, then runs `sysprep /generalize /oobe /shutdown` with the Cloudbase-Init `unattend.xml` so the VM shuts down for template conversion.
-- **Drivers**: VirtIO storage and network drivers (`vioscsi`, `NetKVM`, `viostor`) are loaded in the `windowsPE` pass from the VirtIO CD, trying drive letters `D:`, `E:` and `F:`.
-- **Answer file**: UEFI GPT layout on disk 0, image name `Windows 11 Pro`, OOBE skipped, WinRM over HTTP with Basic auth and `AllowUnencrypted` for the build only.
+- **Build time**: the rgl `windows-update` provisioner installs updates and restarts the VM as needed (timeout raised to 4h), so a build takes 1-2 hours.
+- **Cloudbase-Init**: installed from its official GitHub release MSI (versioned 1.1.9 URL, SHA256 checked with `Get-FileHash`) and configured with `metadata_services` for ConfigDrive/NoCloud. On the first boot of a clone it sets hostname, user, password and network from the Proxmox Cloud-Init tab.
+- **Temporary build access**: `autounattend.xml` creates a temporary local admin `packer` via `oobeSystem` `LocalAccounts` plus `AutoLogon` (password from the sensitive `winrm_password` variable, default `packer`). In `FirstLogonCommands` it installs the VirtIO guest tools and QEMU guest agent from the VirtIO CD (so Packer can find the VM IP before WinRM connects) and configures WinRM over HTTP with Basic auth, `AllowUnencrypted`, and a 5985 firewall rule. `scripts/sysprep.ps1` disables the build account, deletes the cached `C:\Windows\Panther\unattend*.xml` answer file (which holds the plain-text build password), writes `C:\Windows\Setup\Scripts\SetupComplete.cmd`, runs `sysprep /generalize /oobe /quit /unattend:<Cloudbase-Init Unattend.xml>` synchronously with `Start-Process -Wait`, and checks `ImageState` is `IMAGE_STATE_GENERALIZE_RESEAL_TO_OOBE`; Packer's proxmox builder then shuts the VM down for template conversion.
+- **Clone first boot cleanup**: `SetupComplete.cmd` runs as SYSTEM on each clone's first boot, then deletes itself. It resets WinRM `AllowUnencrypted` and Basic auth to false, disables and stops the WinRM service, removes the WinRM firewall rules and HTTP listener added for the build, resets `LocalAccountTokenFilterPolicy`, deletes the `packer` user and its profile, and disables AutoLogon (clears `DefaultPassword`/`DefaultUserName`). So no build credentials, WinRM config, or AutoLogon remain in the template beyond this one-shot script.
+- **Drivers**: VirtIO storage, network and serial drivers (`vioscsi`, `NetKVM`, `viostor`, `vioserial`) are loaded in the `windowsPE` pass from the VirtIO CD at `<drive>\<driver>\w11\amd64`, trying drive letters `D:`, `E:` and `F:`.
+- **Answer file**: UEFI GPT layout on disk 0, image name `Windows 11 Pro`, OOBE screens hidden (no deprecated `SkipMachineOOBE`/`SkipUserOOBE`), BitLocker device encryption disabled via `PreventDeviceEncryption` in `specialize` so it does not break sysprep, WinRM over HTTP with Basic auth and `AllowUnencrypted` for the build only.
 
 ## Hardening and image hygiene
 
@@ -86,7 +87,7 @@ Each template's `template_description` is built in `local.pkr.hcl` from:
 - ISOs uploaded to Proxmox storage `local` (`local:iso`) matching the `iso_file` names and `iso_checksum` values in each folder's `build.auto.pkrvars.hcl`:
   - `AlmaLinux-10.1-x86_64_v2-minimal.iso` (the x86_64_v2 build; needs `cpu_type = host` or another v2-capable CPU type)
   - `archlinux-2026.06.01-x86_64.iso`
-  - `Windows11_Client_x64_en-us_26300_9457.iso` (`sha256:BD4307DF32BC8AF33B39CCECB1174AEB345386630F89A2B86C7A4E36B55EA650`)
+  - `Windows11_Client_x64_en-us_26300_9457.iso` (`sha256:BD4307DF32BC8AF33B39CCECB1174AEB345386630F89A2B86C7A4E36B55EA650`); build 26300 may be an Insider build (not checked)
   - `virtio-win.iso` (`sha256:303f7ae40dad495d6ae474fdc571df58958a4dbc5c37a522d80f9a203867949d`)
 - Storage `local-zfs` for the VM disk and EFI disk, network bridge `vmbr0`, and the target node name (`bael` in the defaults).
 - For the Windows build, one of `xorriso`, `mkisofs`, `hdiutil` (macOS) or `oscdimg` on the machine running Packer to build the `autounattend.xml` CD.
@@ -137,10 +138,10 @@ Override any variable with `-var`, for example `packer build -var 'node=pve2' .`
 ├── windows-11/                   # Windows 11 template build
 │   ├── autounattend.xml.pkrtpl.hcl # Unattended answer file rendered into an extra CD
 │   ├── build.auto.pkrvars.hcl    # Default values: node, vm_id, ISOs, disk, network, boot_command
-│   ├── build.pkr.hcl             # Provisioners: guest tools, updates, Cloudbase-Init, sysprep
+│   ├── build.pkr.hcl             # Provisioners: updates, Cloudbase-Init, sysprep
 │   ├── local.pkr.hcl             # Locals: template name/description, WinRM creds, autounattend content
 │   ├── plugins.pkr.hcl           # Required Packer plugins and versions
-│   ├── scripts/                  # PowerShell scripts: guest tools, Cloudbase-Init, sysprep
+│   ├── scripts/                  # PowerShell scripts: Cloudbase-Init, sysprep (writes SetupComplete.cmd)
 │   ├── sources.pkr.hcl           # proxmox-iso source definition
 │   └── variables.pkr.hcl         # Variable declarations
 └── .gitignore                    # Ignores Packer caches/output and temp files
@@ -165,8 +166,9 @@ Override any variable with `-var`, for example `packer build -var 'node=pve2' .`
 - SSH hardening drop-ins are named `99-hardening.conf` (Alma) and `zz-hardening.conf` (Arch), so earlier drop-ins (e.g. `50-redhat.conf`, `50-cloud-init.conf`) can override them; verify with `sshd -T` on a clone.
 - Defaults assume a single-node homelab: node `bael`, storage `local-zfs`, bridge `vmbr0`, ISO storage `local`.
 - The Arch folder is named `archlinux-2026-03-01`, but its vars build the `archlinux-2026.06.01-x86_64.iso` ISO.
-- Windows 11 details marked `VERIFY:` in the files are unconfirmed against a live build: the `rgl/windows-update` 0.16.0 plugin options, the Cloudbase-Init 1.1.9 MSI URL and `metadata_services` class names, OOBE skip settings (including `BypassNRO`) on this Windows 11 build, the `Windows 11 Pro` image name in `autounattend.xml.pkrtpl.hcl`, the `boot_command` timing, and removing the active build account and WinRM listener before sysprep (which could drop the WinRM session). Grep for `VERIFY:` in `windows-11/`.
+- Windows 11 details marked `VERIFY:` in the files are unconfirmed against a live build: the `rgl/windows-update` 0.16.0 plugin options (`search_criteria`, `filters`, `timeout`), the Cloudbase-Init `metadata_services` class names, OOBE skip settings (including `BypassNRO`) on this Windows 11 build, the `Windows 11 Pro` image name in `autounattend.xml.pkrtpl.hcl`, the `boot_command` timing (`boot_wait = 3s` plus repeated spacebar), the QEMU-guest-agent-based IP discovery before WinRM, that Packer's proxmox builder shuts the VM down cleanly after sysprep `/quit`, and that `SetupComplete.cmd` runs as SYSTEM before Cloudbase-Init's first-boot OOBE user setup on clones. Grep for `VERIFY:` in `windows-11/`.
+- The Windows build ISO name suggests build 26300, which may be a Windows Insider build (not checked); replace it with a release ISO for long-lived templates.
 - The Windows build installs the KMS client setup key only; clones are not activated until you apply your own Windows 11 Pro key.
-- WinRM during the Windows build is HTTP with Basic auth and `AllowUnencrypted`; the listener and temporary `packer` account are removed before sysprep, but build traffic is unencrypted on the Proxmox network.
+- WinRM during the Windows build is HTTP with Basic auth and `AllowUnencrypted`; the build configures it in `FirstLogonCommands` and `SetupComplete.cmd` reverts it (service disabled, rules and listener removed, Basic/AllowUnencrypted false) on each clone's first boot, but build traffic is unencrypted on the Proxmox network. If cloning from the template before its first boot completes, the script runs once on that first boot.
 - Sysprep generalize on Windows 11 can fail if provisioned Store apps were updated during the update step; if that happens, remove provisioned Appx packages before sysprep.
 - The Windows `winrm_password` is a `sensitive` variable with a build-only default of `packer` (same pattern as the Linux builds' `packer`/`packer`); override it with `PKR_VAR_winrm_password`. Avoid XML/cmd-special characters in it because it is interpolated into `autounattend.xml`.

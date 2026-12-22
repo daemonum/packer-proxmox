@@ -1,4 +1,4 @@
-boot_wait           = "10s"
+boot_wait           = "3s"
 node                = "bael"
 vm_id               = 9003
 os                  = "win11"
@@ -25,6 +25,9 @@ network_model       = "virtio"
 network_bridge      = "vmbr0"
 network_firewall    = "false"
 boot_command = [
-  "<wait5>",
-  "<spacebar><wait>"
+  "<spacebar><wait1>",
+  "<spacebar><wait1>",
+  "<spacebar><wait1>",
+  "<spacebar><wait1>",
+  "<spacebar><wait1>",
 ]
